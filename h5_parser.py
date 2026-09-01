@@ -47,7 +47,7 @@ def parse_h5(h5_path: str | Path) -> dict:
     result: dict[str, Any] = {
         'attributes': {},
         'properties': {},
-        'animals': [],
+        'sources': [],
         'epoch_groups': [],
     }
 
@@ -85,7 +85,7 @@ def parse_h5(h5_path: str | Path) -> dict:
             # returns a dictionary with 'sources'
             animals.append(parse_source(animal_container[key])) #type: ignore 
 
-        result['animals'] = animals
+        result['sources'] = animals
         
         # Start epoch parsing cascade. We parse each epoch_group, which triggers
         # parsing each block in that group, which triggers parsing each epoch
@@ -314,6 +314,7 @@ def parse_epoch(
         for key in epoch['responses']: #type: ignore
             response = epoch['responses'][key] #type: ignore
             result['responses'][key] = parse_data_group(response) #type: ignore
+            result['responses'][key]['path'] = response.name
             result['responses'][key]['data'] = response['data']['quantity'] #type: ignore
             result['responses'][key]['units'] = clean_dtypes(response['data'][0]['units']) #type: ignore
 
@@ -330,6 +331,7 @@ def parse_epoch(
         for key in epoch['stimuli']: #type: ignore
             stimulus = epoch['stimuli'][key] #type: ignore
             result['stimuli'][key] = parse_data_group(stimulus) #type: ignore
+            result['stimuli'][key]['path'] = stimulus.name
 
     if 'notes' in epoch:
         result['notes'] = []
@@ -362,7 +364,7 @@ def parse_data_group(h5_group: h5py.Group):
 
 
 
-def parse_data_config_spans(h5_group: h5py.Group) -> dict:
+def parse_data_config_spans(h5_group: h5py.Group) -> list[dict]:
     """Parse device configuration settings contained in the dataConfigurationSpans
 
     Args:
@@ -370,16 +372,23 @@ def parse_data_config_spans(h5_group: h5py.Group) -> dict:
         'stimuli', and 'responses' 
 
     Returns:
-        dict mapping each device to that device's configuration dict
+        List of spans as dictionaries, each with its own metadata plus a 'devices'
+        dict
     """
 
-    result = dict()
+    spans = []
     for key in h5_group['dataConfigurationSpans']: #type: ignore
         span = h5_group['dataConfigurationSpans'][key] #type: ignore
-        for device in span: #type: ignore
-            result[device] = parse_attrs(span[device]) #type: ignore
+        spans.append(
+            {
+                **parse_attrs(span), 'devices': { #type: ignore
+                dev: parse_attrs(span[dev]) for dev in span #type: ignore
+                }, 
+            }
+        )
+    spans.sort(key=lambda s: s['index'])
 
-    return result
+    return spans
 
 def parse_notes(notes_dataset: h5py.Dataset) -> list:
     """Helper function for parsing the 'notes' Dataset contained in all levels
@@ -433,17 +442,32 @@ def clean_dtypes(val):
     else:
         return val
 
-def parse_utf8_resource(resource: h5py.Group) -> dict | None:
+def parse_utf8_resource(resource: h5py.Group) -> dict:
+    """Helper function that pulls and decodes only the
+    'protocolSource' resource that we're saving to the H5 now,
+    and only saves the 'name' and 'uti' (byte encoding) of other
+    resources. Basically all of them will be matlab byte stream
+    encoded using arrayToByteStream(), which makes them a pain to
+    decode in python.
+
+    Args:
+        resource: h5py Group object containing an epoch 'resource'
+
+    Returns:
+        dict keyed by resource name that containes {'name', 'data',
+        and 'uti'} with 'data' == None unless name == 'protocolSource'
+    """
 
     result = dict()
     result['name'] = clean_dtypes(resource.attrs['name'])
+    result['uti'] = clean_dtypes(resource.attrs['uti'])
 
     if result['name'] == "protocolSource":
         raw_data = resource["data"][:] #type: ignore
         result['data'] = raw_data.tobytes().decode("utf-8") #type: ignore
-        return result
+    else:
+        result['data'] = None
 
-    # TODO: Decide what to return for non utf-8 data. Most resources will be
-    # matlab types that are a pain to unpack later.
-    return None
+    return result
+
 
