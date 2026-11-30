@@ -13,11 +13,11 @@ hardlinked values.
 from pathlib import Path
 import numpy as np
 from retinanalysis._config import config
-from h5_parser import parse_h5, TIME_DICT
+from symphony_parser.h5_parser import parse_h5, TIME_DICT
 from datetime import datetime, timedelta, timezone
 from warnings import warn
 from retinanalysis.preprocessing.raw_data_loader import load_raw_data
-from retinanalysis.preprocessing.frame_parser import detect_flips
+from symphony_parser.frame_parser import detect_flips
 import json
 
 
